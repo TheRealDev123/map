@@ -26,8 +26,9 @@
       appId: '1:620067276329:web:54aa4f539d2f857c29fe38',
       measurementId: 'G-WXY9NYWLFB'
     };
-    // Use the deployed Firebase Hosting origin (same-origin /api), or set a full Cloud Function API URL.
-    const API_BASE = '/api';
+    // Firebase Functions API for the mouseaphone project (deployed in us-central1).
+    // Update this if Firebase gives your deployed function a different URL.
+    const API_BASE = 'https://us-central1-mouseaphone.cloudfunctions.net/api';
     const appRoot = document.querySelector('#app');
     const configured = Boolean(firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.appId);
     let auth, db, currentUser, page = 'Dashboard', devices = [], items = [], events = [], unsubscribers = [], linkCode = null, editing = null;
