@@ -4,18 +4,36 @@ service cloud.firestore {
     function signedInAs(uid) { return request.auth != null && request.auth.uid == uid; }
     match /users/{uid} {
       allow read: if signedInAs(uid);
-      allow create, update, delete: if false;
+      allow write: if false;
       match /devices/{deviceId} {
         allow read: if signedInAs(uid);
-        allow write: if false;
+        allow create: if signedInAs(uid)
+          && request.resource.data.keys().hasAll(['name','deviceType','status','linkedAt'])
+          && request.resource.data.status == 'active';
+        allow update: if signedInAs(uid)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','status','revokedAt','lastActiveAt'])
+          && (request.resource.data.status == resource.data.status
+              || (resource.data.status == 'active' && request.resource.data.status == 'revoked'));
+        allow delete: if false;
       }
       match /data/{documentId} {
         allow read: if signedInAs(uid);
-        allow write: if false;
+        allow create, update: if signedInAs(uid)
+          && request.resource.data.keys().hasAll(['title','content','version','updatedAt'])
+          && request.resource.data.title is string && request.resource.data.title.size() <= 120
+          && request.resource.data.content is string && request.resource.data.content.size() <= 20000;
+        allow delete: if signedInAs(uid);
       }
       match /activity/{activityId} {
         allow read: if signedInAs(uid);
         allow write: if false;
+      }
+      match /linkCodes/{code} {
+        allow read, create: if signedInAs(uid);
+        allow update: if signedInAs(uid)
+          && resource.data.used == false && request.resource.data.used == true
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['used']);
+        allow delete: if signedInAs(uid);
       }
     }
     match /deviceLinkRequests/{requestId} { allow read, write: if false; }

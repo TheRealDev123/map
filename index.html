@@ -14,7 +14,7 @@
   <script type="module">
     import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
     import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, signInWithPopup, GoogleAuthProvider, signOut } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
-    import { getFirestore, collection, onSnapshot, query, orderBy } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
+    import { getFirestore, collection, doc, onSnapshot, query, orderBy, setDoc, updateDoc, deleteDoc, Timestamp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
 
     // Paste the web config from Firebase Console → Project settings → Your apps.
     const firebaseConfig = {
@@ -26,23 +26,13 @@
       appId: '1:620067276329:web:54aa4f539d2f857c29fe38',
       measurementId: 'G-WXY9NYWLFB'
     };
-    // Firebase Functions API for the mouseaphone project (deployed in us-central1).
-    // Update this if Firebase gives your deployed function a different URL.
-    const API_BASE = 'https://us-central1-mouseaphone.cloudfunctions.net/api';
     const appRoot = document.querySelector('#app');
     const configured = Boolean(firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.appId);
     let auth, db, currentUser, page = 'Dashboard', devices = [], items = [], events = [], unsubscribers = [], linkCode = null, editing = null;
     const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     const date = value => value?.toDate ? value.toDate().toLocaleString() : '—';
     const note = (text, kind='success') => { const box=document.querySelector('#message'); if(box){box.className='msg '+kind;box.textContent=text;box.classList.remove('hidden');} };
-    async function api(path, method='GET', body) {
-      const token = await currentUser.getIdToken();
-      const response = await fetch(API_BASE+path,{method,headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});
-      if(response.status===204)return null;
-      const result=await response.json().catch(()=>({}));
-      if(!response.ok)throw new Error(result.error||`Request failed (${response.status})`);
-      return result;
-    }
+    const randomCode=()=>{const bytes=new Uint8Array(5);crypto.getRandomValues(bytes);return Array.from(bytes,b=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b%32]).join('');};
     function stopListeners(){unsubscribers.forEach(stop=>stop());unsubscribers=[];}
     function listen(){stopListeners(); const uid=currentUser.uid;
       unsubscribers.push(onSnapshot(collection(db,'users',uid,'devices'),s=>{devices=s.docs.map(d=>({id:d.id,...d.data()}));if(page==='Dashboard'||page==='My Devices')render();},e=>note(e.message,'error')));
@@ -73,14 +63,14 @@
       else if(page==='Activity & Status')content=`<section class="panel"><h3>Recent account activity</h3>${events.length?events.map(e=>`<div class="row"><b>${esc(e.action||'Account event')}</b><small>${esc(e.deviceName||e.deviceId||'Account')} · ${esc(date(e.createdAt))}</small></div>`).join(''):'<p class="empty">No activity recorded yet.</p>'}</section>`;
       else content=`<section class="panel"><h3>Account settings</h3><div class="row">Email<small>${esc(currentUser.email)}</small></div><div class="row">Status<small>Signed in</small></div><button class="btn secondary" id="logout2">Log out</button></section>`;
       shell(content); document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{page=b.dataset.go;render();});
-      document.querySelectorAll('[data-rename]').forEach(b=>b.onclick=async()=>{const d=devices.find(x=>x.id===b.dataset.rename),name=prompt('Device name',d?.name||'');if(name)try{await api('/devices/'+encodeURIComponent(d.id),'PATCH',{name});}catch(e){note(e.message,'error');}});
-      document.querySelectorAll('[data-revoke]').forEach(b=>b.onclick=async()=>{if(confirm('Revoke this device?'))try{await api('/devices/'+encodeURIComponent(b.dataset.revoke),'DELETE');note('Device access revoked.');}catch(e){note(e.message,'error');}});
+      document.querySelectorAll('[data-rename]').forEach(b=>b.onclick=async()=>{const d=devices.find(x=>x.id===b.dataset.rename),name=prompt('Device name',d?.name||'');if(name)try{await updateDoc(doc(db,'users',currentUser.uid,'devices',d.id),{name:name.trim()});}catch(e){note(e.message,'error');}});
+      document.querySelectorAll('[data-revoke]').forEach(b=>b.onclick=async()=>{if(confirm('Revoke this device?'))try{await updateDoc(doc(db,'users',currentUser.uid,'devices',b.dataset.revoke),{status:'revoked',revokedAt:Timestamp.now()});note('Device marked revoked.');}catch(e){note(e.message,'error');}});
       document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>{editing=items.find(x=>x.id===b.dataset.edit);page='Data Management';render();});
-      document.querySelectorAll('[data-delete]').forEach(b=>b.onclick=async()=>{if(!confirm('Delete this item?'))return;const id=b.dataset.delete;try{const c=await api('/transfers/challenges','POST',{deviceId:'web',operation:'data.delete',resourceId:id});await api('/data/'+encodeURIComponent(id),'DELETE',{deviceId:'web',challengeId:c.challengeId});}catch(e){note(e.message,'error');}});
-      document.querySelector('#generate')?.addEventListener('click',async()=>{try{linkCode=await api('/devices/link-codes','POST',{deviceType:'windows'});render();}catch(e){note(e.message,'error');}});
+      document.querySelectorAll('[data-delete]').forEach(b=>b.onclick=async()=>{if(!confirm('Delete this item?'))return;try{await deleteDoc(doc(db,'users',currentUser.uid,'data',b.dataset.delete));}catch(e){note(e.message,'error');}});
+      document.querySelector('#generate')?.addEventListener('click',async()=>{try{const code=randomCode(),expiresAt=Timestamp.fromMillis(Date.now()+10*60*1000);await setDoc(doc(db,'users',currentUser.uid,'linkCodes',code),{used:false,createdAt:Timestamp.now(),expiresAt,deviceType:'windows'});linkCode={code,expiresAt:expiresAt.toDate().toISOString()};render();}catch(e){note(e.message,'error');}});
       document.querySelector('#copy')?.addEventListener('click',()=>navigator.clipboard.writeText(linkCode.code));
       document.querySelector('#cancelEdit')?.addEventListener('click',()=>{editing=null;render();});
-      document.querySelector('#dataForm')?.addEventListener('submit',async e=>{e.preventDefault();const title=document.querySelector('#title').value.trim(),content=document.querySelector('#body').value;try{if(editing){const id=editing.id,c=await api('/transfers/challenges','POST',{deviceId:'web',operation:'data.update',resourceId:id});await api('/data/'+encodeURIComponent(id),'PUT',{title,content,deviceId:'web',challengeId:c.challengeId,expectedUpdatedAt:editing.updatedAt?.toDate?.().toISOString()||null});}else{const requestId=crypto.randomUUID(),c=await api('/transfers/challenges','POST',{deviceId:'web',operation:'data.create',resourceId:requestId});await api('/data','POST',{requestId,title,content,deviceId:'web',challengeId:c.challengeId});}editing=null;note('Saved successfully.');render();}catch(err){note(err.message,'error');}});
+      document.querySelector('#dataForm')?.addEventListener('submit',async e=>{e.preventDefault();const title=document.querySelector('#title').value.trim(),content=document.querySelector('#body').value;try{if(editing)await updateDoc(doc(db,'users',currentUser.uid,'data',editing.id),{title,content,version:(editing.version||1)+1,updatedAt:Timestamp.now()});else await setDoc(doc(collection(db,'users',currentUser.uid,'data')),{title,content,version:1,createdAt:Timestamp.now(),updatedAt:Timestamp.now()});editing=null;note('Saved successfully.');render();}catch(err){note(err.message,'error');}});
       document.querySelector('#logout2')?.addEventListener('click',()=>signOut(auth));
     }
     if(!configured){appRoot.innerHTML='<main class="setup"><section class="card"><div class="mark">M</div><p class="eyebrow">SETUP NEEDED</p><h1>Add your Firebase web config</h1><p class="muted">Open web/index.html and replace the YOUR_ values in the firebaseConfig object with the web app config from your existing Firebase project. Then serve this file from localhost or Firebase Hosting.</p></section></main>';}
